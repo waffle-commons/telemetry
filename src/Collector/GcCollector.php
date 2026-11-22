@@ -7,7 +7,6 @@ namespace Waffle\Commons\Telemetry\Collector;
 use Waffle\Commons\Contracts\Telemetry\Metrics\Enum\MetricType;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricSample;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
-use Waffle\Commons\Telemetry\Support\Coerce;
 
 use function gc_status;
 
@@ -26,21 +25,21 @@ final readonly class GcCollector implements MetricsCollectorInterface
         yield new MetricSample(
             'waffle_gc_runs_total',
             MetricType::Counter,
-            Coerce::toFloat($status['runs']),
+            (float) $status['runs'],
             [],
             'Total garbage-collection cycles run since worker start.',
         );
         yield new MetricSample(
             'waffle_gc_collected_total',
             MetricType::Counter,
-            Coerce::toFloat($status['collected']),
+            (float) $status['collected'],
             [],
             'Total objects reclaimed by the garbage collector.',
         );
         yield new MetricSample(
             'waffle_gc_roots',
             MetricType::Gauge,
-            Coerce::toFloat($status['roots']),
+            (float) $status['roots'],
             [],
             'Current number of roots in the GC buffer.',
         );

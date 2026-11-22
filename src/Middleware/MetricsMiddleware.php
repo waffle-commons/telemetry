@@ -11,10 +11,10 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
-use Waffle\Commons\Telemetry\Support\Coerce;
 
 use function hash_equals;
 use function in_array;
+use function is_string;
 
 /**
  * Serves the Prometheus scrape endpoint at `/waffle-metrics`. **Fail-closed:** a
@@ -77,8 +77,9 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
             return false;
         }
 
-        $remote = Coerce::toString($request->getServerParams()['REMOTE_ADDR'] ?? null);
+        // Narrowed in place, in its array slot: no untyped local.
+        $params = $request->getServerParams();
 
-        return in_array($remote, $this->allowedIps, true);
+        return is_string($params['REMOTE_ADDR'] ?? null) && in_array($params['REMOTE_ADDR'], $this->allowedIps, true);
     }
 }

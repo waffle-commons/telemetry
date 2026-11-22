@@ -17,6 +17,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-api-async-04: `ApcuMetricStore` writes atomically across workers: a value is kept as its float's bit pattern and `add()` is a compare-and-swap loop, and a new series takes a slot once instead of rewriting a shared key list, so no increment and no series is lost and an update no longer rescans the index. A new optional `maxSeries` argument (default `ApcuMetricStore::DEFAULT_MAX_SERIES`, 10 000) bounds the number of series a store creates.
 - M-api-async-06: `MetricsRegistry` encodes a series key without JSON: each part is percent-encoded and joined by delimiters, so a name or label that is not valid UTF-8 no longer collapses every such series into one empty key that the export drops; invalid sequences are recorded as U+FFFD.
 
+### Deprecated
+- M-api-async-01: `Support\Coerce`, whose helpers take `mixed`; it is removed in 1.0.0-RC1. The package no longer uses it: each untyped value is narrowed in place.
+
 ### Changed
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
