@@ -21,7 +21,8 @@ use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 
 use function in_array;
-use function microtime;
+
+// NOTE: `hrtime` is called unqualified (not imported) so the tests can drive the monotonic clock.
 
 /**
  * Opens the per-request root span (`SpanKind::Server`) around the whole pipeline
@@ -79,7 +80,8 @@ final readonly class TracingMiddleware implements MiddlewareInterface
         }
         $span->setAttribute('url.path', $request->getUri()->getPath());
 
-        $start = microtime(true);
+        // The monotonic clock: a wall-clock step (NTP, VM resume) cannot skew the interval.
+        $start = hrtime(true);
         $status = 500;
         try {
             $response = $handler->handle($request);
@@ -95,7 +97,7 @@ final readonly class TracingMiddleware implements MiddlewareInterface
             throw $error;
         } finally {
             $span->end();
-            $this->record($method, $status, microtime(true) - $start);
+            $this->record($method, $status, (hrtime(true) - $start) / 1_000_000_000);
         }
     }
 

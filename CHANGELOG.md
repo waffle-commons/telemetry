@@ -16,6 +16,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-api-async-05: `TracingMiddleware` records a method outside the standard set (RFC 9110 plus PATCH) as `_OTHER`, in the metric label and the span attribute (the original token goes to `http.request.method_original`), so a client-sent method can no longer create metric series without bound.
 - M-api-async-04: `ApcuMetricStore` writes atomically across workers: a value is kept as its float's bit pattern and `add()` is a compare-and-swap loop, and a new series takes a slot once instead of rewriting a shared key list, so no increment and no series is lost and an update no longer rescans the index. A new optional `maxSeries` argument (default `ApcuMetricStore::DEFAULT_MAX_SERIES`, 10 000) bounds the number of series a store creates.
 - M-api-async-06: `MetricsRegistry` encodes a series key without JSON: each part is percent-encoded and joined by delimiters, so a name or label that is not valid UTF-8 no longer collapses every such series into one empty key that the export drops; invalid sequences are recorded as U+FFFD.
+- M-api-async-08: `TracingMiddleware` and `ProfilerHeadersMiddleware` measure the request duration with the monotonic clock (`hrtime`), so a wall-clock step no longer skews `waffle_http_request_duration_seconds`, `X-Waffle-Time` or `Server-Timing`.
 
 ### Deprecated
 - M-api-async-01: `Support\Coerce`, whose helpers take `mixed`; it is removed in 1.0.0-RC1. The package no longer uses it: each untyped value is narrowed in place.

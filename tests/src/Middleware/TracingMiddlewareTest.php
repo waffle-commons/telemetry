@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Telemetry\Middleware;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
+use phpmock\phpunit\PHPMock;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -32,7 +33,47 @@ use function str_repeat;
 #[CoversClass(TracingMiddleware::class)]
 final class TracingMiddlewareTest extends AbstractTestCase
 {
+    use PHPMock;
+
+    private const string NS = 'Waffle\\Commons\\Telemetry\\Middleware';
+
     private Psr17Factory $psr17;
+
+    #[\Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // Before any unqualified call in the namespace, so the monotonic clock can be driven.
+        self::defineFunctionMock(self::NS, 'hrtime');
+    }
+
+    public function testMeasuresTheDurationWithTheMonotonicClock(): void
+    {
+        $this
+            ->getFunctionMock(self::NS, 'hrtime')
+            ->expects($this->exactly(2))
+            ->with(true)
+            ->willReturnOnConsecutiveCalls(4_000_000_000, 4_250_000_000);
+        $registry = new MetricsRegistry(new ApcuMetricStore('t:'));
+        $handler = new class($this->psr17) implements RequestHandlerInterface {
+            public function __construct(
+                private readonly Psr17Factory $psr17,
+            ) {}
+
+            #[\Override]
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->psr17->createResponse(200);
+            }
+        };
+
+        new TracingMiddleware(new NullTracer(), $registry)->process(
+            $this->psr17->createServerRequest('GET', '/x'),
+            $handler,
+        );
+
+        static::assertSame(0.25, $this->collect($registry)['waffle_http_request_duration_seconds_sum'] ?? null);
+    }
 
     #[\Override]
     protected function setUp(): void
