@@ -67,6 +67,43 @@ final class MetricsRegistryTest extends AbstractTestCase
         static::assertSame(2.0, $byName['waffle_request_seconds_count'] ?? null);
     }
 
+    public function testKeepsASeriesWhoseLabelIsNotValidUtf8(): void
+    {
+        $registry = new MetricsRegistry(new ApcuMetricStore('m:'));
+        $registry->increment('waffle_jobs_total', 1.0, ['queue' => "caf\xC3\xA9\xB1\x31"]);
+        $registry->increment('waffle_jobs_total', 1.0, ['queue' => 'good']);
+
+        $byQueue = [];
+        foreach ($registry->collect() as $sample) {
+            $byQueue[$sample->labels['queue'] ?? ''] = $sample->value;
+        }
+
+        static::assertSame(["caf\u{E9}\u{FFFD}1" => 1.0, 'good' => 1.0], $byQueue);
+    }
+
+    public function testRoundTripsNamesAndLabelsHoldingTheKeyDelimiters(): void
+    {
+        $registry = new MetricsRegistry(new ApcuMetricStore('m:'));
+        $labels = ['b k' => 'x=y&z', 'a' => '', '%' => '%20 '];
+        $registry->gauge('odd name&=', 3.0, $labels);
+
+        $sample = $this->single($registry->collect());
+        static::assertSame('odd name&=', $sample->name);
+        static::assertSame(['%' => '%20 ', 'a' => '', 'b k' => 'x=y&z'], $sample->labels);
+    }
+
+    public function testCollectSkipsKeysOfAnUnknownTypeOrAMalformedLabel(): void
+    {
+        $store = new ApcuMetricStore('m:');
+        $store->set('name nope ', 1.0);
+        $store->set(' counter ', 1.0);
+        $store->set('name counter novalue', 1.0);
+        $store->set('name counter a=b extra', 1.0);
+        $store->set('name counter a=b=c', 1.0);
+
+        static::assertCount(0, iterator_to_array(new MetricsRegistry($store)->collect(), preserve_keys: false));
+    }
+
     public function testCollectSkipsMalformedKeys(): void
     {
         $store = new ApcuMetricStore('m:');
