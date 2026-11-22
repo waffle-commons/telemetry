@@ -100,7 +100,7 @@ is never revealed to an unauthorized caller (mirrors AXE 0 `LEAK-03`).
 
 | Constructor argument | Default | Effect |
 | :--- | :--- | :--- |
-| `?string $bearerToken` | `null` | When set, a request with `Authorization: Bearer <token>` (compared via `hash_equals()`) is authorised. |
+| `?string $bearerToken` | `null` | When set, a request with `Authorization: Bearer <token>` (compared via `hash_equals()`) is authorised. The token must be at least `MetricsMiddleware::MIN_TOKEN_BYTES` (32) bytes, or the constructor throws `Exception\InvalidMetricsTokenException`. |
 | `array $allowedIps` | `[]` | Exact `REMOTE_ADDR` values permitted to scrape (e.g. `['127.0.0.1', '::1']` for localhost-only). |
 
 Both are opt-in allow-lists — an empty configuration means the endpoint accepts nothing, not everything.

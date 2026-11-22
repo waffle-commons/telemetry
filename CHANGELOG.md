@@ -13,6 +13,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-08 (LOW, queue).
 - S-A01-08 (MEDIUM, telemetry).
 - S-A03-04 (LOW, telemetry).
+- S-A04-04 (LOW, telemetry).
 
 ### Fixed
 - M-api-async-05: `TracingMiddleware` records a method outside the standard set (RFC 9110 plus PATCH) as `_OTHER`, in the metric label and the span attribute (the original token goes to `http.request.method_original`), so a client-sent method can no longer create metric series without bound.
@@ -26,6 +27,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-api-async-01: `Support\Coerce`, whose helpers take `mixed`; it is removed in 1.0.0-RC1. The package no longer uses it: each untyped value is narrowed in place.
 
 ### Changed
+- `MetricsMiddleware` refuses a bearer token shorter than 32 bytes (`MetricsMiddleware::MIN_TOKEN_BYTES`), the empty token included, with `Exception\InvalidMetricsTokenException` at construction: a short metrics token now fails at boot. No token (`null`, the default) is still accepted (S-A04-04).
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.

@@ -13,20 +13,65 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\Enum\MetricType;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricSample;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
+use Waffle\Commons\Telemetry\Exception\InvalidMetricsTokenException;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
 use WaffleTests\Commons\Telemetry\AbstractTestCase;
 
 #[CoversClass(MetricsMiddleware::class)]
+#[CoversClass(InvalidMetricsTokenException::class)]
 final class MetricsMiddlewareTest extends AbstractTestCase
 {
+    /** A fresh token exactly at the 32-byte floor (16 random bytes, hex-encoded). */
+    private string $token;
+
     private Psr17Factory $psr17;
+
+    /** @return iterable<string, array{string}> */
+    public static function shortTokens(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'one byte' => ['x'];
+        yield 'guessable' => ['s3cret'];
+        yield 'one byte below the floor' => [str_repeat('a', 31)];
+    }
+
+    #[DataProvider('shortTokens')]
+    public function testATokenBelowTheFloorAbortsConstruction(#[\SensitiveParameter] string $token): void
+    {
+        $this->expectException(InvalidMetricsTokenException::class);
+        $this->expectExceptionMessage('32 bytes');
+
+        $this->middleware($token);
+    }
+
+    public function testTheEmptyBearerHeaderNeverMatchesWhenNoTokenIsConfigured(): void
+    {
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics')->withHeader('Authorization', 'Bearer ');
+
+        $response = $this->middleware()->process($request, $this->handlerReturning(204));
+
+        static::assertSame(404, $response->getStatusCode());
+    }
+
+    public function testAWrongTokenOfTheRightLengthIsRefused(): void
+    {
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics')->withHeader(
+            'Authorization',
+            'Bearer ' . bin2hex(random_bytes(16)),
+        );
+
+        $response = $this->middleware($this->token)->process($request, $this->handlerReturning(204));
+
+        static::assertSame(404, $response->getStatusCode());
+    }
 
     #[\Override]
     protected function setUp(): void
     {
         parent::setUp();
         $this->psr17 = new Psr17Factory();
+        $this->token = bin2hex(random_bytes(16));
     }
 
     public function testPassesThroughNonMetricsPaths(): void
@@ -53,10 +98,10 @@ final class MetricsMiddlewareTest extends AbstractTestCase
     {
         $request = $this->psr17->createServerRequest('GET', '/waffle-metrics')->withHeader(
             'Authorization',
-            'Bearer s3cret',
+            'Bearer ' . $this->token,
         );
 
-        $response = $this->middleware('s3cret')->process($request, $this->handlerReturning(204));
+        $response = $this->middleware($this->token)->process($request, $this->handlerReturning(204));
 
         static::assertSame(200, $response->getStatusCode());
         static::assertStringContainsString('text/plain', $response->getHeaderLine('Content-Type'));
@@ -97,11 +142,14 @@ final class MetricsMiddlewareTest extends AbstractTestCase
 
     public function testStillServesAForwardedRequestThatPresentsTheBearerToken(): void
     {
-        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', [
-            'REMOTE_ADDR' => '127.0.0.1',
-        ])->withHeader('X-Forwarded-For', '203.0.113.9')->withHeader('Authorization', 'Bearer s3cret');
+        $request = $this->psr17
+            ->createServerRequest('GET', '/waffle-metrics', [
+                'REMOTE_ADDR' => '127.0.0.1',
+            ])
+            ->withHeader('X-Forwarded-For', '203.0.113.9')
+            ->withHeader('Authorization', 'Bearer ' . $this->token);
 
-        $response = $this->middleware('s3cret', ['127.0.0.1'])->process($request, $this->handlerReturning(204));
+        $response = $this->middleware($this->token, ['127.0.0.1'])->process($request, $this->handlerReturning(204));
 
         static::assertSame(200, $response->getStatusCode());
     }

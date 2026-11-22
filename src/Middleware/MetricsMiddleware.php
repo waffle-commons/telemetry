@@ -10,11 +10,13 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Waffle\Commons\Telemetry\Exception\InvalidMetricsTokenException;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 
 use function hash_equals;
 use function in_array;
 use function is_string;
+use function strlen;
 
 /**
  * Serves the Prometheus scrape endpoint at `/waffle-metrics`. **Fail-closed:** a
@@ -33,6 +35,9 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 {
     public const string PATH = '/waffle-metrics';
 
+    /** The shortest bearer token accepted, in bytes: the floor every other secret in the framework enforces. */
+    public const int MIN_TOKEN_BYTES = 32;
+
     /** Headers a proxy adds to a request it forwards: their presence means the peer is not the client. */
     private const array FORWARDING_HEADERS = [
         'Forwarded',
@@ -42,7 +47,13 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
         'X-Forwarded-Proto',
     ];
 
-    /** @param list<string> $allowedIps Exact `REMOTE_ADDR` values permitted to scrape. */
+    /**
+     * @param ?string $bearerToken The token permitted to scrape; `null` (the default) disables token access,
+     *        leaving only the IP allow-list.
+     * @param list<string> $allowedIps Exact `REMOTE_ADDR` values permitted to scrape.
+     *
+     * @throws InvalidMetricsTokenException A token shorter than `MIN_TOKEN_BYTES`, the empty token included.
+     */
     public function __construct(
         private PrometheusExporter $exporter,
         private ResponseFactoryInterface $responseFactory,
@@ -50,7 +61,11 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
         #[\SensitiveParameter]
         private ?string $bearerToken = null,
         private array $allowedIps = [],
-    ) {}
+    ) {
+        if ($bearerToken !== null && strlen($bearerToken) < self::MIN_TOKEN_BYTES) {
+            throw InvalidMetricsTokenException::tooShort(self::MIN_TOKEN_BYTES);
+        }
+    }
 
     /** @throws \InvalidArgumentException From the PSR-17 factories on an invalid status code or stream. */
     #[\Override]
