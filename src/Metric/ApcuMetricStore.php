@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Waffle\Commons\Telemetry\Metric;
 
+use Waffle\Commons\Contracts\Telemetry\Metrics\Enum\MetricType;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricSample;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
+
 use function apcu_add;
 use function apcu_cas;
+use function apcu_delete;
 use function apcu_enabled;
-use function apcu_exists;
 use function apcu_fetch;
 use function apcu_inc;
 use function apcu_store;
@@ -15,6 +19,7 @@ use function function_exists;
 use function is_int;
 use function is_string;
 use function pack;
+use function time;
 use function unpack;
 
 /**
@@ -24,11 +29,18 @@ use function unpack;
  *
  * Every write is atomic across the workers that share the segment. A value is kept
  * as the integer bit pattern of its float, so {@see self::add()} is a compare-and-swap
- * loop that loses no increment and keeps the float exact. A new series takes a slot
- * from an atomic counter and records its key in that slot, once; {@see self::snapshot()}
- * walks the slots, so no shared list is ever rewritten and an update costs the same
- * whatever the number of series. At most `$maxSeries` series are created: a write to a
- * new series past that bound is dropped, while known series keep being updated.
+ * loop that loses no increment and keeps the float exact. A new series claims a free
+ * slot with `apcu_add()` (so an occupied slot is never overwritten) and records the
+ * slot under its own index entry; {@see self::snapshot()} walks the slots, so no shared
+ * list is ever rewritten and an update costs the same whatever the number of series.
+ *
+ * The store heals a partial eviction on the next write of a series: an evicted value
+ * restarts at 0 in the same slot, an evicted slot entry is restored in place, an evicted
+ * index or slot counter makes the series claim a free slot again. At most `$maxSeries`
+ * slots exist: once they are all taken, a write to a new series looks for a freed slot
+ * (at most once a second) and is otherwise dropped, while known series keep being
+ * updated. Each dropped write is counted, and {@see self::collect()} exports the count
+ * as `waffle_metrics_series_dropped_total`.
  *
  * Requires the `apcu` extension (with `apc.enable_cli` under the worker SAPI).
  * When APCu is unavailable the wiring falls back to the contracts `NullMetricsRegistry`
@@ -37,16 +49,28 @@ use function unpack;
  * Stateless from the worker's view — the instance fields are immutable configuration;
  * all mutable state is external (APCu).
  */
-final readonly class ApcuMetricStore implements MetricStoreInterface
+final readonly class ApcuMetricStore implements MetricStoreInterface, MetricsCollectorInterface
 {
     /** The default bound on the number of distinct series one store creates. */
     public const int DEFAULT_MAX_SERIES = 10_000;
+
+    /** The counter of writes dropped because every slot was taken. */
+    public const string DROPPED_METRIC = 'waffle_metrics_series_dropped_total';
 
     private const string VALUE = 'v:';
 
     private const string SLOT = 's:';
 
-    private const string SLOT_COUNT = 'n';
+    private const string INDEX = 'i:';
+
+    private const string NEXT_SLOT = 'n';
+
+    private const string SCANNED_AT = 'f';
+
+    private const string DROPPED = 'd';
+
+    /** The index of a series another worker is placing in a slot. */
+    private const int PENDING = 0;
 
     /**
      * @param string $prefix    The namespace of this store's APCu entries.
@@ -74,11 +98,11 @@ final readonly class ApcuMetricStore implements MetricStoreInterface
     #[\Override]
     public function add(string $key, float $delta): void
     {
-        $full = $this->prefix . self::VALUE . $key;
-        if (!$this->register($key, $full)) {
+        if (!$this->register($key)) {
             return;
         }
 
+        $full = $this->prefix . self::VALUE . $key;
         do {
             // A step of 0 reads the current bits atomically (and re-creates an evicted
             // entry as 0.0); false means the entry holds a value this store did not write.
@@ -92,9 +116,8 @@ final readonly class ApcuMetricStore implements MetricStoreInterface
     #[\Override]
     public function set(string $key, float $value): void
     {
-        $full = $this->prefix . self::VALUE . $key;
-        if ($this->register($key, $full)) {
-            apcu_store($full, self::toBits($value));
+        if ($this->register($key)) {
+            apcu_store($this->prefix . self::VALUE . $key, self::toBits($value));
         }
     }
 
@@ -102,9 +125,8 @@ final readonly class ApcuMetricStore implements MetricStoreInterface
     public function snapshot(): array
     {
         $out = [];
-        $slots = $this->fetchInt($this->prefix . self::SLOT_COUNT) ?? 0;
-        for ($slot = 1; $slot <= $slots; $slot++) {
-            $key = $this->fetchString($this->prefix . self::SLOT . $slot);
+        for ($slot = 1; $slot <= $this->maxSeries; $slot++) {
+            $key = $this->fetchString($this->slotEntry($slot));
             $bits = $key === null ? null : $this->fetchInt($this->prefix . self::VALUE . $key);
             if ($key === null || $bits === null) {
                 continue;
@@ -116,30 +138,98 @@ final readonly class ApcuMetricStore implements MetricStoreInterface
         return $out;
     }
 
-    /**
-     * Makes sure the series exists and is indexed, creating it at 0.0 when it is new
-     * and the bound allows it. Only the worker whose `apcu_add()` wins takes a slot.
-     *
-     * @return bool Whether the series exists (false: it is new and the bound is reached).
-     */
-    private function register(string $key, string $full): bool
+    /** Exports the number of writes dropped at the series bound. */
+    #[\Override]
+    public function collect(): iterable
     {
-        if (apcu_exists($full)) {
+        yield new MetricSample(
+            self::DROPPED_METRIC,
+            MetricType::Counter,
+            (float) ($this->fetchInt($this->prefix . self::DROPPED) ?? 0),
+            [],
+            'Metric writes dropped because the metric store reached its series bound.',
+        );
+    }
+
+    /**
+     * Makes sure the series holds a slot, healing an evicted slot entry or index.
+     *
+     * @return bool Whether the series may be written (false: no slot is free; the write is counted as dropped).
+     */
+    private function register(string $key): bool
+    {
+        $index = $this->prefix . self::INDEX . $key;
+        $slot = $this->fetchInt($index);
+        if ($slot === self::PENDING) {
             return true;
         }
 
-        if (($this->fetchInt($this->prefix . self::SLOT_COUNT) ?? 0) >= $this->maxSeries) {
-            return false;
-        }
-
-        if (apcu_add($full, 0)) {
-            $slot = apcu_inc($this->prefix . self::SLOT_COUNT, 1);
-            if ($slot !== false) {
-                apcu_store($this->prefix . self::SLOT . $slot, $key);
+        // A slot entry that was evicted is restored in place, unless another series took it.
+        if ($slot !== null && $slot >= 1 && $slot <= $this->maxSeries) {
+            $entry = $this->slotEntry($slot);
+            if ($this->fetchString($entry) === $key || apcu_add($entry, $key)) {
+                return true;
             }
         }
 
+        // Take the index (absent or stale) so one worker places the series; a worker
+        // that loses this race leaves the placement to the winner.
+        $taken = $slot === null ? apcu_add($index, self::PENDING) : apcu_cas($index, $slot, self::PENDING);
+
+        return !$taken || $this->place($key, $index);
+    }
+
+    private function place(string $key, string $index): bool
+    {
+        $slot = $this->claim($key);
+        if ($slot === null) {
+            apcu_delete($index);
+            apcu_inc($this->prefix . self::DROPPED, 1);
+
+            return false;
+        }
+
+        apcu_store($index, $slot);
+
         return true;
+    }
+
+    /** Claims a free slot for the series: the next one, else (at most once a second) a freed one. */
+    private function claim(string $key): ?int
+    {
+        $next = $this->prefix . self::NEXT_SLOT;
+        while (($this->fetchInt($next) ?? 0) < $this->maxSeries) {
+            // An evicted counter restarts at 1: the occupied slots are skipped, never overwritten.
+            $slot = apcu_inc($next, 1);
+            if ($slot === false || $slot > $this->maxSeries) {
+                break;
+            }
+
+            if (apcu_add($this->slotEntry($slot), $key)) {
+                return $slot;
+            }
+        }
+
+        $scannedAt = $this->prefix . self::SCANNED_AT;
+        $now = time();
+        if (($this->fetchInt($scannedAt) ?? 0) >= $now) {
+            return null;
+        }
+
+        for ($slot = 1; $slot <= $this->maxSeries; $slot++) {
+            if (apcu_add($this->slotEntry($slot), $key)) {
+                return $slot;
+            }
+        }
+
+        apcu_store($scannedAt, $now);
+
+        return null;
+    }
+
+    private function slotEntry(int $slot): string
+    {
+        return $this->prefix . self::SLOT . $slot;
     }
 
     private function fetchInt(string $full): ?int

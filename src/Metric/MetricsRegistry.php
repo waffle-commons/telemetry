@@ -93,13 +93,14 @@ final readonly class MetricsRegistry implements MetricsRegistryInterface, Metric
             . '|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}'
             . '|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})|(.)/s';
 
-    /** @param array<string, string> $labels */
+    /** @param array<array-key, string> $labels A numeric label name arrives as an int key. */
     private function key(string $name, MetricType $type, array $labels): string
     {
         ksort($labels);
         $pairs = [];
         foreach ($labels as $label => $value) {
-            $pairs[] = self::encode($label) . self::ASSIGN . self::encode($value);
+            // PHP stores a numeric label name ('123') as an int key: read it back as the string it was.
+            $pairs[] = self::encode((string) $label) . self::ASSIGN . self::encode($value);
         }
 
         return self::encode($name) . self::PART . $type->value . self::PART . implode(self::PAIR, $pairs);
