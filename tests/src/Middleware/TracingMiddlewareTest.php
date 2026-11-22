@@ -11,6 +11,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use RuntimeException;
 use Waffle\Commons\Contracts\Telemetry\Enum\SpanKind;
+use Waffle\Commons\Contracts\Telemetry\Enum\SpanStatus;
 use Waffle\Commons\Contracts\Telemetry\NullSpan;
 use Waffle\Commons\Contracts\Telemetry\NullSpanContext;
 use Waffle\Commons\Contracts\Telemetry\NullTracer;
@@ -25,6 +26,8 @@ use WaffleTests\Commons\Telemetry\AbstractTestCase;
 
 use function apcu_clear_cache;
 use function apcu_enabled;
+use function ksort;
+use function str_repeat;
 
 #[CoversClass(TracingMiddleware::class)]
 final class TracingMiddlewareTest extends AbstractTestCase
@@ -173,6 +176,110 @@ final class TracingMiddlewareTest extends AbstractTestCase
         // No traceparent ⇒ a fresh root span (null parent); the propagator is not consulted.
         $middleware->process($this->psr17->createServerRequest('GET', '/y'), $handler);
         static::assertNull($tracer->capturedParent);
+    }
+
+    public function testBoundsTheMethodLabelToTheStandardMethodsPlusOther(): void
+    {
+        $registry = new MetricsRegistry(new ApcuMetricStore('t:'));
+        $middleware = new TracingMiddleware(new NullTracer(), $registry);
+        $handler = new class($this->psr17) implements RequestHandlerInterface {
+            public function __construct(
+                private readonly Psr17Factory $psr17,
+            ) {}
+
+            #[\Override]
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->psr17->createResponse(200);
+            }
+        };
+
+        // A client may send any method token: none of them may mint a new series.
+        foreach (['GET', 'get', 'FOO', 'BREW', 'X-' . str_repeat('A', 64)] as $method) {
+            $middleware->process($this->psr17->createServerRequest($method, '/x'), $handler);
+        }
+
+        $methods = [];
+        foreach ($registry->collect() as $sample) {
+            if ($sample->name !== 'waffle_http_requests_total') {
+                continue;
+            }
+
+            $methods[$sample->labels['method'] ?? ''] = $sample->value;
+        }
+        ksort($methods);
+
+        static::assertSame(['GET' => 1.0, '_OTHER' => 4.0], $methods);
+    }
+
+    public function testKeepsTheOriginalMethodOnTheSpanWhenItIsNotAStandardOne(): void
+    {
+        $span = new class implements SpanInterface {
+            /** @var array<string, bool|float|int|string> */
+            public array $attributes = [];
+
+            #[\Override]
+            public function setAttribute(string $key, bool|float|int|string $value): void
+            {
+                $this->attributes[$key] = $value;
+            }
+
+            #[\Override]
+            public function recordException(\Throwable $exception): void {}
+
+            #[\Override]
+            public function setStatus(SpanStatus $status): void {}
+
+            #[\Override]
+            public function context(): SpanContextInterface
+            {
+                return new NullSpanContext();
+            }
+
+            #[\Override]
+            public function end(): void {}
+        };
+        $tracer = new class($span) implements TracerInterface {
+            public function __construct(
+                private readonly SpanInterface $span,
+            ) {}
+
+            #[\Override]
+            public function startSpan(
+                string $name,
+                SpanKind $kind = SpanKind::Internal,
+                ?SpanContextInterface $parent = null,
+            ): SpanInterface {
+                return $this->span;
+            }
+
+            #[\Override]
+            public function currentContext(): ?SpanContextInterface
+            {
+                return null;
+            }
+        };
+        $handler = new class($this->psr17) implements RequestHandlerInterface {
+            public function __construct(
+                private readonly Psr17Factory $psr17,
+            ) {}
+
+            #[\Override]
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->psr17->createResponse(200);
+            }
+        };
+        $middleware = new TracingMiddleware($tracer);
+
+        $middleware->process($this->psr17->createServerRequest('BREW', '/x'), $handler);
+        static::assertSame('_OTHER', $span->attributes['http.request.method'] ?? null);
+        static::assertSame('BREW', $span->attributes['http.request.method_original'] ?? null);
+
+        $span->attributes = [];
+        $middleware->process($this->psr17->createServerRequest('PATCH', '/x'), $handler);
+        static::assertSame('PATCH', $span->attributes['http.request.method'] ?? null);
+        static::assertArrayNotHasKey('http.request.method_original', $span->attributes);
     }
 
     /** @return array<string, float> */

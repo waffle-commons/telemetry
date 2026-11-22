@@ -20,6 +20,7 @@ use Waffle\Commons\Contracts\Telemetry\SpanContextInterface;
 use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 
+use function in_array;
 use function microtime;
 
 /**
@@ -30,6 +31,29 @@ use function microtime;
  */
 final readonly class TracingMiddleware implements MiddlewareInterface
 {
+    /**
+     * The label and span value for a method outside {@see self::KNOWN_METHODS}, as the
+     * OpenTelemetry HTTP semantic conventions name it.
+     */
+    private const string OTHER_METHOD = '_OTHER';
+
+    /**
+     * The methods recorded as themselves (RFC 9110 plus PATCH, case-sensitive). Any other
+     * token a client sends is recorded as {@see self::OTHER_METHOD}, so the method label
+     * has a fixed set of values and a client cannot mint new metric series.
+     */
+    private const array KNOWN_METHODS = [
+        'GET',
+        'HEAD',
+        'POST',
+        'PUT',
+        'DELETE',
+        'CONNECT',
+        'OPTIONS',
+        'TRACE',
+        'PATCH',
+    ];
+
     public function __construct(
         private TracerInterface $tracer = new NullTracer(),
         private MetricsRegistryInterface $metrics = new NullMetricsRegistry(),
@@ -46,9 +70,13 @@ final readonly class TracingMiddleware implements MiddlewareInterface
     )]
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $method = $request->getMethod();
+        $original = $request->getMethod();
+        $method = in_array($original, self::KNOWN_METHODS, strict: true) ? $original : self::OTHER_METHOD;
         $span = $this->tracer->startSpan('http.request', SpanKind::Server, $this->extractParent($request));
         $span->setAttribute('http.request.method', $method);
+        if ($method !== $original) {
+            $span->setAttribute('http.request.method_original', $original);
+        }
         $span->setAttribute('url.path', $request->getUri()->getPath());
 
         $start = microtime(true);
