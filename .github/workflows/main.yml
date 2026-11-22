@@ -322,7 +322,8 @@ jobs:
           php-version: ${{ matrix.php-version }}
           # apcu (+ apc.enable_cli=1) is REQUIRED: ApcuMetricStore / MetricsRegistry tests exercise real
           # APCu shared memory. Without it those tests skip and coverage drops below the 95% gate.
-          extensions: apcu, fileinfo, intl, opcache, xml, iconv
+          # pcntl + posix: the ApcuMetricStore concurrency test forks workers that share one segment.
+          extensions: apcu, pcntl, posix, fileinfo, intl, opcache, xml, iconv
           ini-values: apc.enable_cli=1
           coverage: xdebug
           tools: composer:2.11.2@sha256:dd158c0afd41d15fac89e1b4e47b5d42911fe316c3687cd5edac98319b25d028
