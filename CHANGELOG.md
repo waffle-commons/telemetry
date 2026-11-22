@@ -11,6 +11,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-02 (MEDIUM, queue).
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
+- S-A01-08 (MEDIUM, telemetry).
 
 ### Fixed
 - M-api-async-05: `TracingMiddleware` records a method outside the standard set (RFC 9110 plus PATCH) as `_OTHER`, in the metric label and the span attribute (the original token goes to `http.request.method_original`), so a client-sent method can no longer create metric series without bound.

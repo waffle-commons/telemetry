@@ -22,10 +22,25 @@ use function is_string;
  * from an allow-listed client IP; otherwise it gets a `404` (the endpoint's
  * existence is never revealed, mirroring AXE 0 LEAK-03). Every other path passes
  * straight through. Stateless.
+ *
+ * The IP allow-list trusts the TCP peer (`REMOTE_ADDR`) alone. Behind a reverse proxy
+ * or a sidecar on the same host, that peer is the proxy for every client, so a request
+ * that carries a proxy-forwarding header is never authorised by its IP; it needs the
+ * bearer token. A proxy that adds no such header still makes every client the proxy:
+ * there, configure the token and leave the allow-list empty.
  */
 final readonly class MetricsMiddleware implements MiddlewareInterface
 {
     public const string PATH = '/waffle-metrics';
+
+    /** Headers a proxy adds to a request it forwards: their presence means the peer is not the client. */
+    private const array FORWARDING_HEADERS = [
+        'Forwarded',
+        'X-Forwarded-For',
+        'X-Real-IP',
+        'X-Forwarded-Host',
+        'X-Forwarded-Proto',
+    ];
 
     /** @param list<string> $allowedIps Exact `REMOTE_ADDR` values permitted to scrape. */
     public function __construct(
@@ -73,7 +88,7 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 
     private function ipAllowed(ServerRequestInterface $request): bool
     {
-        if ($this->allowedIps === []) {
+        if ($this->allowedIps === [] || $this->forwarded($request)) {
             return false;
         }
 
@@ -81,5 +96,16 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
         $params = $request->getServerParams();
 
         return is_string($params['REMOTE_ADDR'] ?? null) && in_array($params['REMOTE_ADDR'], $this->allowedIps, true);
+    }
+
+    private function forwarded(ServerRequestInterface $request): bool
+    {
+        foreach (self::FORWARDING_HEADERS as $header) {
+            if ($request->hasHeader($header)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

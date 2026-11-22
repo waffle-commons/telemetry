@@ -6,6 +6,7 @@ namespace WaffleTests\Commons\Telemetry\Middleware;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -67,6 +68,40 @@ final class MetricsMiddlewareTest extends AbstractTestCase
         $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', ['REMOTE_ADDR' => '10.0.0.5']);
 
         $response = $this->middleware(allowedIps: ['10.0.0.5'])->process($request, $this->handlerReturning(204));
+
+        static::assertSame(200, $response->getStatusCode());
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function forwardingHeaders(): iterable
+    {
+        yield 'X-Forwarded-For' => ['X-Forwarded-For', '203.0.113.9'];
+        yield 'Forwarded' => ['Forwarded', 'for=203.0.113.9'];
+        yield 'X-Real-IP' => ['X-Real-IP', '203.0.113.9'];
+        yield 'X-Forwarded-Host' => ['X-Forwarded-Host', 'metrics.example.com'];
+        yield 'X-Forwarded-Proto' => ['X-Forwarded-Proto', 'https'];
+    }
+
+    #[DataProvider('forwardingHeaders')]
+    public function testRefusesTheIpAllowListToARequestAProxyForwarded(string $header, string $value): void
+    {
+        // A local reverse proxy or sidecar connects from loopback for every client it forwards.
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', [
+            'REMOTE_ADDR' => '127.0.0.1',
+        ])->withHeader($header, $value);
+
+        $response = $this->middleware(allowedIps: ['127.0.0.1'])->process($request, $this->handlerReturning(204));
+
+        static::assertSame(404, $response->getStatusCode());
+    }
+
+    public function testStillServesAForwardedRequestThatPresentsTheBearerToken(): void
+    {
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', [
+            'REMOTE_ADDR' => '127.0.0.1',
+        ])->withHeader('X-Forwarded-For', '203.0.113.9')->withHeader('Authorization', 'Bearer s3cret');
+
+        $response = $this->middleware('s3cret', ['127.0.0.1'])->process($request, $this->handlerReturning(204));
 
         static::assertSame(200, $response->getStatusCode());
     }
