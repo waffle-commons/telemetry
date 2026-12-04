@@ -156,9 +156,9 @@ final readonly class ApcuMetricStore implements MetricStoreInterface, MetricsCol
      *
      * @return bool Whether the series may be written (false: no slot is free; the write is counted as dropped).
      */
-    private function register(string $key): bool
+    private function register(string $series): bool
     {
-        $index = $this->prefix . self::INDEX . $key;
+        $index = $this->prefix . self::INDEX . $series;
         $slot = $this->fetchInt($index);
         if ($slot === self::PENDING) {
             return true;
@@ -167,7 +167,7 @@ final readonly class ApcuMetricStore implements MetricStoreInterface, MetricsCol
         // A slot entry that was evicted is restored in place, unless another series took it.
         if ($slot !== null && $slot >= 1 && $slot <= $this->maxSeries) {
             $entry = $this->slotEntry($slot);
-            if ($this->fetchString($entry) === $key || apcu_add($entry, $key)) {
+            if ($this->fetchString($entry) === $series || apcu_add($entry, $series)) {
                 return true;
             }
         }
@@ -176,7 +176,7 @@ final readonly class ApcuMetricStore implements MetricStoreInterface, MetricsCol
         // that loses this race leaves the placement to the winner.
         $taken = $slot === null ? apcu_add($index, self::PENDING) : apcu_cas($index, $slot, self::PENDING);
 
-        return !$taken || $this->place($key, $index);
+        return !$taken || $this->place($series, $index);
     }
 
     private function place(string $key, string $index): bool
