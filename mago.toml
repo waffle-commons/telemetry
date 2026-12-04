@@ -31,6 +31,7 @@ permit = [
     "IgorPhp\\IgorBundle\\Attribute\\**",
     "Waffle\\Commons\\Telemetry\\**",
     "Waffle\\Commons\\Contracts\\**",
+    "Waffle\\Commons\\Utils\\**",
     "@layer:core",
     "@layer:psr",
 ]

@@ -12,11 +12,11 @@ use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Waffle\Commons\Telemetry\Exception\InvalidMetricsTokenException;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 use function hash_equals;
 use function in_array;
 use function is_string;
-use function strlen;
 
 /**
  * Serves the Prometheus scrape endpoint at `/waffle-metrics`. **Fail-closed:** a
@@ -35,7 +35,7 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 {
     public const string PATH = '/waffle-metrics';
 
-    /** The shortest bearer token accepted, in bytes: the floor every other secret in the framework enforces. */
+    /** The fewest bytes of key material a bearer token must carry, under the rule every other secret follows. */
     public const int MIN_TOKEN_BYTES = 32;
 
     /** Headers a proxy adds to a request it forwards: their presence means the peer is not the client. */
@@ -49,10 +49,11 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 
     /**
      * @param ?string $bearerToken The token permitted to scrape; `null` (the default) disables token access,
-     *        leaving only the IP allow-list.
+     *        leaving only the IP allow-list. It must pass {@see KeyMaterial::isStrong()} with `MIN_TOKEN_BYTES`:
+     *        `openssl rand -hex 32` does, 32 hex characters (16 bytes) do not.
      * @param list<string> $allowedIps Exact `REMOTE_ADDR` values permitted to scrape.
      *
-     * @throws InvalidMetricsTokenException A token shorter than `MIN_TOKEN_BYTES`, the empty token included.
+     * @throws InvalidMetricsTokenException A token the key-material rule refuses, the empty token included.
      */
     public function __construct(
         private PrometheusExporter $exporter,
@@ -62,8 +63,8 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
         private ?string $bearerToken = null,
         private array $allowedIps = [],
     ) {
-        if ($bearerToken !== null && strlen($bearerToken) < self::MIN_TOKEN_BYTES) {
-            throw InvalidMetricsTokenException::tooShort(self::MIN_TOKEN_BYTES);
+        if ($bearerToken !== null && !KeyMaterial::isStrong($bearerToken, self::MIN_TOKEN_BYTES)) {
+            throw InvalidMetricsTokenException::weak(self::MIN_TOKEN_BYTES);
         }
     }
 

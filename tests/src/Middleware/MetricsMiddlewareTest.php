@@ -22,27 +22,43 @@ use WaffleTests\Commons\Telemetry\AbstractTestCase;
 #[CoversClass(InvalidMetricsTokenException::class)]
 final class MetricsMiddlewareTest extends AbstractTestCase
 {
-    /** A fresh token exactly at the 32-byte floor (16 random bytes, hex-encoded). */
+    /** A fresh token exactly at the floor: 32 random bytes, hex-encoded (`openssl rand -hex 32`). */
     private string $token;
 
     private Psr17Factory $psr17;
 
     /** @return iterable<string, array{string}> */
-    public static function shortTokens(): iterable
+    public static function weakTokens(): iterable
     {
         yield 'empty' => [''];
         yield 'one byte' => ['x'];
         yield 'guessable' => ['s3cret'];
-        yield 'one byte below the floor' => [str_repeat('a', 31)];
+        yield 'one byte below the floor' => [bin2hex(random_bytes(31))];
+        yield 'one distinct byte' => [str_repeat('k', 32)];
+        yield '16 bytes written in hex' => [bin2hex(random_bytes(16))];
+        yield 'a repeated 8-byte sequence' => ['abcdefghABCDEFGHIJKLMNO!abcdefgh'];
+        yield 'the placeholder' => ['changeme-' . bin2hex(random_bytes(32))];
     }
 
-    #[DataProvider('shortTokens')]
-    public function testATokenBelowTheFloorAbortsConstruction(#[\SensitiveParameter] string $token): void
+    #[DataProvider('weakTokens')]
+    public function testATokenTheKeyMaterialRuleRefusesAbortsConstruction(#[\SensitiveParameter] string $token): void
     {
         $this->expectException(InvalidMetricsTokenException::class);
-        $this->expectExceptionMessage('32 bytes');
+        $this->expectExceptionMessage('weaker than 32 bytes of key material');
 
         $this->middleware($token);
+    }
+
+    public function testTheRefusalNeverRepeatsTheToken(): void
+    {
+        $material = bin2hex(random_bytes(32));
+
+        try {
+            $this->middleware('changeme-' . $material);
+            static::fail('A placeholder token must abort construction.');
+        } catch (InvalidMetricsTokenException $refusal) {
+            static::assertStringNotContainsString($material, $refusal->getMessage());
+        }
     }
 
     public function testTheEmptyBearerHeaderNeverMatchesWhenNoTokenIsConfigured(): void
@@ -58,7 +74,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
     {
         $request = $this->psr17->createServerRequest('GET', '/waffle-metrics')->withHeader(
             'Authorization',
-            'Bearer ' . bin2hex(random_bytes(16)),
+            'Bearer ' . bin2hex(random_bytes(32)),
         );
 
         $response = $this->middleware($this->token)->process($request, $this->handlerReturning(204));
@@ -71,7 +87,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
     {
         parent::setUp();
         $this->psr17 = new Psr17Factory();
-        $this->token = bin2hex(random_bytes(16));
+        $this->token = bin2hex(random_bytes(32));
     }
 
     public function testPassesThroughNonMetricsPaths(): void

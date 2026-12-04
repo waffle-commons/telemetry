@@ -100,7 +100,7 @@ is never revealed to an unauthorized caller (mirrors AXE 0 `LEAK-03`).
 
 | Constructor argument | Default | Effect |
 | :--- | :--- | :--- |
-| `?string $bearerToken` | `null` | When set, a request with `Authorization: Bearer <token>` (compared via `hash_equals()`) is authorised. The token must be at least `MetricsMiddleware::MIN_TOKEN_BYTES` (32) bytes, or the constructor throws `Exception\InvalidMetricsTokenException`. |
+| `?string $bearerToken` | `null` | When set, a request with `Authorization: Bearer <token>` (compared via `hash_equals()`) is authorised. The token must pass the framework's key-material rule (`KeyMaterial::isStrong()` from `waffle-commons/utils`: at least `MetricsMiddleware::MIN_TOKEN_BYTES`, 32, bytes of key material once hex or base64 is decoded; `openssl rand -hex 32` passes), or the constructor throws `Exception\InvalidMetricsTokenException`. |
 | `array $allowedIps` | `[]` | Exact `REMOTE_ADDR` values permitted to scrape (e.g. `['127.0.0.1', '::1']` for localhost-only). |
 
 Both are opt-in allow-lists — an empty configuration means the endpoint accepts nothing, not everything.
@@ -120,10 +120,11 @@ downstream without a histogram implementation.
 
 ## 🧭 Perimeter
 
-Depends only on `waffle-commons/contracts`. Every telemetry interface (`Waffle\Commons\Contracts\Telemetry\*`)
+Depends only on `waffle-commons/contracts` and `waffle-commons/utils` (the shared foundation: `KeyMaterial`, the
+key-material rule for the metrics token). Every telemetry interface (`Waffle\Commons\Contracts\Telemetry\*`)
 lands in `contracts` first — `mago guard` enforces the boundary at `[guard.perimeter]` in
 [`mago.toml`](./mago.toml); a forbidden `use` statement fails the build, not a reviewer. Production code under
-`Waffle\Commons\Telemetry` may depend only on itself, `Contracts\**`, `Psr\**`, and PHP core / `Psl\**`. Test
+`Waffle\Commons\Telemetry` may depend only on itself, `Contracts\**`, `Utils\**`, `Psr\**`, and PHP core / `Psl\**`. Test
 code under `WaffleTests\Commons\Telemetry` is unrestricted (`@all`).
 
 Contract-first, component-agnostic by construction: components compose through `waffle-commons/contracts`,
