@@ -85,6 +85,9 @@ $stack->add(new MetricsMiddleware(
 // Opens the server root span (extracts an inbound `traceparent`) and records request
 // count + duration; no-op cost while $tracer is the contract's NullTracer.
 $stack->add(new TracingMiddleware($tracer, $metricsRegistry, $tracePropagator));
+// It records the status it sees: an exception passing through counts as 500, whatever the error
+// renderer makes of it. Your ErrorHandlerMiddleware again, right inside it, so a 404 counts as 404.
+$stack->add($errorHandler);
 ```
 
 `$tracer` defaults to `Contracts\Telemetry\NullTracer` and `$tracePropagator` to
