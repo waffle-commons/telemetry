@@ -18,6 +18,10 @@ use function is_string;
  * checks (or `array_filter` with a typed predicate), so callers never assign or
  * cast `mixed` directly — keeping the analyzer clean WITHOUT suppressions, per the
  * zero-baseline mandate.
+ *
+ * @deprecated since 0.1.0-beta8, removed in 1.0.0-RC1: the helpers take `mixed`, which the
+ *             standard forbids; narrow the value in place instead (an `is_*()` check on it,
+ *             or on its array slot). Nothing in this package uses them any more.
  */
 final class Coerce
 {

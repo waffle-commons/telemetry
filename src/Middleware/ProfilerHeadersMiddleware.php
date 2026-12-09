@@ -12,8 +12,9 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Waffle\Commons\Telemetry\Profiler\QueryCountingTracer;
 
 use function memory_get_usage;
-use function microtime;
 use function sprintf;
+
+// NOTE: `hrtime` is called unqualified (not imported) so the tests can drive the monotonic clock.
 
 /**
  * Dev profiler headers ([DXP-01], RFC-018 §3.2): the time the request took, the
@@ -52,9 +53,10 @@ final readonly class ProfilerHeadersMiddleware implements MiddlewareInterface
     #[Override]
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $start = microtime(true);
+        // The monotonic clock: a wall-clock step (NTP, VM resume) cannot skew the interval.
+        $start = hrtime(true);
         $response = $handler->handle($request);
-        $milliseconds = (microtime(true) - $start) * 1000;
+        $milliseconds = (hrtime(true) - $start) / 1_000_000;
 
         $response = $response
             ->withHeader(self::TIME_HEADER, sprintf('%.1fms', $milliseconds))
