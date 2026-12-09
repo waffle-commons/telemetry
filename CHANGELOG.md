@@ -27,6 +27,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-api-async-01: `Support\Coerce`, whose helpers take `mixed`; it is removed in 1.0.0-RC1. The package no longer uses it: each untyped value is narrowed in place.
 
 ### Changed
+- `PoolUtilizationCollector` reads `PoolStatsInterface::idleConnections()`, the 0.1.0-beta8 name of `idle()` (D-163).
 - `MetricsMiddleware` refuses a bearer token that the framework's key-material rule refuses (`KeyMaterial::isStrong()` from `waffle-commons/utils`, with `MetricsMiddleware::MIN_TOKEN_BYTES`, 32): fewer than 32 bytes of key material once hex or base64 is decoded, fewer than 10 distinct bytes, a repeated 8-byte sequence or a `changeme` placeholder, the empty token included. `Exception\InvalidMetricsTokenException` stops the construction with a message that states the rule, never the token, so a weak metrics token fails at boot: `openssl rand -hex 32` passes, 32 hex characters (16 bytes) do not. No token (`null`, the default) is still accepted (S-A04-04).
 - Requires `waffle-commons/utils`, for that rule: the one dependency besides contracts the perimeter permits.
 - CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
