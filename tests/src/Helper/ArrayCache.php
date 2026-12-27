@@ -7,14 +7,15 @@ namespace WaffleTests\Commons\Telemetry\Helper;
 use DateInterval;
 use InvalidArgumentException;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
+use Waffle\Commons\Contracts\Service\ResettableInterface;
 
 use function array_key_exists;
 use function get_debug_type;
 use function is_string;
 use function sprintf;
 
-/** Minimal in-memory PSR-16 cache for decorator tests. */
-final class ArrayCache implements CacheInterface
+/** Minimal in-memory PSR-16 cache for decorator tests, emptied at the end of a request as the cache component's is. */
+final class ArrayCache implements CacheInterface, ResettableInterface
 {
     /** @var array<array-key, mixed> */
     private array $store = [];
@@ -90,5 +91,11 @@ final class ArrayCache implements CacheInterface
     public function has(string $key): bool
     {
         return array_key_exists($key, $this->store);
+    }
+
+    #[\Override]
+    public function reset(): void
+    {
+        $this->store = [];
     }
 }
