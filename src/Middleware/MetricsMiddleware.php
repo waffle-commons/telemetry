@@ -24,8 +24,10 @@ use function is_string;
 /**
  * Serves the Prometheus scrape endpoint at `/waffle-metrics`. **Fail-closed:** a
  * request is answered ONLY when it presents the configured bearer token or comes
- * from an allow-listed client IP; otherwise it gets a `404` (the endpoint's
- * existence is never revealed, mirroring AXE 0 LEAK-03). Every other path passes
+ * from an allow-listed client IP. Any other request goes on to the application, which
+ * answers it as it answers any path it does not know: the router's 404, a catch-all
+ * route's page, a 401 for a token its authentication refuses. So nothing tells the
+ * endpoint apart from an unknown path (mirrors AXE 0 LEAK-03). Every other path passes
  * straight through. Stateless.
  *
  * The IP allow-list trusts the TCP peer (`REMOTE_ADDR`) alone. Behind a reverse proxy
@@ -89,12 +91,8 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
     #[\Override]
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        if ($request->getUri()->getPath() !== self::PATH) {
+        if ($request->getUri()->getPath() !== self::PATH || !$this->authorised($request)) {
             return $handler->handle($request);
-        }
-
-        if (!$this->authorised($request)) {
-            return $this->responseFactory->createResponse(404);
         }
 
         return $this->responseFactory

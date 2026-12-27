@@ -98,8 +98,9 @@ this package.
 ## 🛡️ Configuration — `/waffle-metrics` is fail-closed
 
 `MetricsMiddleware` answers the scrape path **only** when the request presents the configured bearer token or
-comes from an allow-listed client IP; every other request to that path gets a `404` — the endpoint's existence
-is never revealed to an unauthorized caller (mirrors AXE 0 `LEAK-03`).
+comes from an allow-listed client IP. Every other request to that path goes on to the application, which answers
+it as it answers any path it does not know (the router's `404`, a catch-all route's page, a `401` for a token its
+authentication refuses), so an unauthorized caller cannot tell that the endpoint exists (mirrors AXE 0 `LEAK-03`).
 
 | Constructor argument | Default | Effect |
 | :--- | :--- | :--- |

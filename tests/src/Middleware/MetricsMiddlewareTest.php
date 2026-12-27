@@ -70,7 +70,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
 
         $response = $this->middleware()->process($request, $this->handlerReturning(204));
 
-        static::assertSame(404, $response->getStatusCode());
+        static::assertSame(204, $response->getStatusCode());
     }
 
     public function testAWrongTokenOfTheRightLengthIsRefused(): void
@@ -82,7 +82,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
 
         $response = $this->middleware($this->token)->process($request, $this->handlerReturning(204));
 
-        static::assertSame(404, $response->getStatusCode());
+        static::assertSame(204, $response->getStatusCode());
     }
 
     #[\Override]
@@ -103,14 +103,15 @@ final class MetricsMiddlewareTest extends AbstractTestCase
         static::assertSame(204, $response->getStatusCode());
     }
 
-    public function testReturns404WhenUnauthorised(): void
+    /** The application answers it as it answers any path it does not know, so nothing tells the two apart. */
+    public function testAnUnauthorisedRequestReachesTheApplicationUnchanged(): void
     {
-        $response = $this->middleware()->process(
-            $this->psr17->createServerRequest('GET', '/waffle-metrics'),
-            $this->handlerReturning(204),
-        );
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics');
+        $answer = $this->psr17->createResponse(404);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->expects($this->once())->method('handle')->with(static::identicalTo($request))->willReturn($answer);
 
-        static::assertSame(404, $response->getStatusCode());
+        static::assertSame($answer, $this->middleware()->process($request, $handler));
     }
 
     public function testServesMetricsWithAValidBearerToken(): void
@@ -156,7 +157,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
 
         $response = $this->middleware(allowedIps: ['127.0.0.1'])->process($request, $this->handlerReturning(204));
 
-        static::assertSame(404, $response->getStatusCode());
+        static::assertSame(204, $response->getStatusCode());
     }
 
     public function testStillServesAForwardedRequestThatPresentsTheBearerToken(): void
@@ -193,7 +194,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
         ])->withHeader('Authorization', 'Bearer ' . $guess);
         $response = $this->observed($logger, $clientIp, $metrics)->process($request, $this->handlerReturning(204));
 
-        static::assertSame(404, $response->getStatusCode());
+        static::assertSame(204, $response->getStatusCode());
     }
 
     /** @return iterable<string, array{string, list<string>}> */
@@ -218,7 +219,7 @@ final class MetricsMiddlewareTest extends AbstractTestCase
             $this->handlerReturning(204),
         );
 
-        static::assertSame($allowedIps === [] ? 404 : 200, $response->getStatusCode());
+        static::assertSame($allowedIps === [] ? 204 : 200, $response->getStatusCode());
     }
 
     /** @param list<string> $allowedIps */
