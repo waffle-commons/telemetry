@@ -72,8 +72,8 @@ if ($metricsRegistry instanceof MetricsCollectorInterface) {
 }
 
 // Placed early: /waffle-metrics short-circuits before the application pipeline and applies
-// its own fail-closed security — localhost only by default; pass a bearer token to allow a
-// remote scrape.
+// its own fail-closed security: nobody by default. Pass a bearer token (32 bytes of key
+// material or more), or the scraper's exact address.
 $stack->add(new MetricsMiddleware(
     new PrometheusExporter($collectors),
     $responseFactory,

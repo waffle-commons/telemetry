@@ -10,6 +10,9 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
+use Waffle\Commons\Contracts\Http\ClientIpResolverInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
 use Waffle\Commons\Telemetry\Exception\InvalidMetricsTokenException;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 use Waffle\Commons\Utils\Security\KeyMaterial;
@@ -30,6 +33,8 @@ use function is_string;
  * that carries a proxy-forwarding header is never authorised by its IP; it needs the
  * bearer token. A proxy that adds no such header still makes every client the proxy:
  * there, configure the token and leave the allow-list empty.
+ *
+ * A bearer token that is presented and refused is logged and counted; a request without one is not.
  */
 final readonly class MetricsMiddleware implements MiddlewareInterface
 {
@@ -37,6 +42,11 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 
     /** The fewest bytes of key material a bearer token must carry, under the rule every other secret follows. */
     public const int MIN_TOKEN_BYTES = 32;
+
+    /** Bearer tokens presented and refused. */
+    public const string DENIALS_METRIC = 'waffle_metrics_auth_denials_total';
+
+    private const string REFUSAL_MESSAGE = '[metrics] Bearer token refused on {path}.';
 
     /** Headers a proxy adds to a request it forwards: their presence means the peer is not the client. */
     private const array FORWARDING_HEADERS = [
@@ -52,6 +62,10 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
      *        leaving only the IP allow-list. It must pass {@see KeyMaterial::isStrong()} with `MIN_TOKEN_BYTES`:
      *        `openssl rand -hex 32` does, 32 hex characters (16 bytes) do not.
      * @param list<string> $allowedIps Exact `REMOTE_ADDR` values permitted to scrape.
+     * @param LoggerInterface|null $logger The SECURITY channel: told of each refused bearer token.
+     * @param ClientIpResolverInterface|null $clientIp Names the client in that log behind trusted proxies; without
+     *        it, `ip` is the TCP peer. The access rule never uses it.
+     * @param MetricsRegistryInterface|null $metrics Counts them, as {@see self::DENIALS_METRIC}.
      *
      * @throws InvalidMetricsTokenException A token the key-material rule refuses, the empty token included.
      */
@@ -62,6 +76,9 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
         #[\SensitiveParameter]
         private ?string $bearerToken = null,
         private array $allowedIps = [],
+        private ?LoggerInterface $logger = null,
+        private ?ClientIpResolverInterface $clientIp = null,
+        private ?MetricsRegistryInterface $metrics = null,
     ) {
         if ($bearerToken !== null && !KeyMaterial::isStrong($bearerToken, self::MIN_TOKEN_BYTES)) {
             throw InvalidMetricsTokenException::weak(self::MIN_TOKEN_BYTES);
@@ -88,18 +105,32 @@ final readonly class MetricsMiddleware implements MiddlewareInterface
 
     private function authorised(ServerRequestInterface $request): bool
     {
-        return $this->tokenMatches($request) || $this->ipAllowed($request);
-    }
-
-    private function tokenMatches(ServerRequestInterface $request): bool
-    {
-        if ($this->bearerToken === null) {
-            return false;
+        $presented = $this->bearerToken === null ? '' : $request->getHeaderLine('Authorization');
+        if ($presented !== '' && hash_equals('Bearer ' . ($this->bearerToken ?? ''), $presented)) {
+            return true;
         }
 
-        $presented = $request->getHeaderLine('Authorization');
+        if ($this->ipAllowed($request)) {
+            return true;
+        }
 
-        return $presented !== '' && hash_equals('Bearer ' . $this->bearerToken, $presented);
+        if ($presented !== '') {
+            $this->recordRefusedToken($request);
+        }
+
+        return false;
+    }
+
+    /** A token that does not match may be a guess: logged with its origin and counted, the header never repeated. */
+    private function recordRefusedToken(ServerRequestInterface $request): void
+    {
+        $this->metrics?->increment(self::DENIALS_METRIC);
+        $this->logger?->warning(self::REFUSAL_MESSAGE, [
+            'path' => self::PATH,
+            // The client, behind the trusted proxies when a resolver is given, and the TCP peer it came through.
+            'ip' => $this->clientIp?->resolve($request) ?? $request->getServerParams()['REMOTE_ADDR'] ?? 'unknown',
+            'peer' => $request->getServerParams()['REMOTE_ADDR'] ?? 'unknown',
+        ]);
     }
 
     private function ipAllowed(ServerRequestInterface $request): bool

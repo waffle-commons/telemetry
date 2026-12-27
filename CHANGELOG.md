@@ -7,6 +7,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 
 ## [Unreleased]
 
+### Added
+- `MetricsMiddleware` takes an optional logger, `ClientIpResolverInterface` and metrics registry, its last parameters: a refused bearer token is logged with the client and the TCP peer, and counted as `waffle_metrics_auth_denials_total`.
+
 ### Security
 - S-B1-02 (MEDIUM, queue).
 - S-B1-07 (LOW, queue).
@@ -15,6 +18,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A03-04 (LOW, telemetry).
 - S-A04-04 (LOW, telemetry).
 - Second audit, S-W1-01 (MEDIUM, skeleton).
+- Second audit, S-A09-05 (INFO, telemetry).
 
 ### Fixed
 - M-api-async-05: `TracingMiddleware` records a method outside the standard set (RFC 9110 plus PATCH) as `_OTHER`, in the metric label and the span attribute (the original token goes to `http.request.method_original`), so a client-sent method can no longer create metric series without bound.

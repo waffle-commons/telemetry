@@ -10,9 +10,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
+use Waffle\Commons\Contracts\Http\ClientIpResolverInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\Enum\MetricType;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricSample;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
+use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
 use Waffle\Commons\Telemetry\Exception\InvalidMetricsTokenException;
 use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
@@ -168,6 +171,73 @@ final class MetricsMiddlewareTest extends AbstractTestCase
         $response = $this->middleware($this->token, ['127.0.0.1'])->process($request, $this->handlerReturning(204));
 
         static::assertSame(200, $response->getStatusCode());
+    }
+
+    /** A bearer token that does not match is a guess: it is logged with the client and counted, never repeated. */
+    public function testARefusedBearerTokenIsLoggedAndCounted(): void
+    {
+        $guess = bin2hex(random_bytes(32));
+        $clientIp = $this->createStub(ClientIpResolverInterface::class);
+        $clientIp->method('resolve')->willReturn('198.51.100.7');
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning')->with(static::stringContains('{path}'), [
+            'path' => '/waffle-metrics',
+            'ip' => '198.51.100.7',
+            'peer' => '10.0.0.2',
+        ]);
+        $metrics = $this->createMock(MetricsRegistryInterface::class);
+        $metrics->expects($this->once())->method('increment')->with(MetricsMiddleware::DENIALS_METRIC);
+
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', [
+            'REMOTE_ADDR' => '10.0.0.2',
+        ])->withHeader('Authorization', 'Bearer ' . $guess);
+        $response = $this->observed($logger, $clientIp, $metrics)->process($request, $this->handlerReturning(204));
+
+        static::assertSame(404, $response->getStatusCode());
+    }
+
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function unremarkableRequests(): iterable
+    {
+        yield 'no token presented' => ['', []];
+        yield 'a wrong token from an allow-listed address' => ['Bearer nope', ['10.0.0.2']];
+    }
+
+    /** @param list<string> $allowedIps */
+    #[DataProvider('unremarkableRequests')]
+    public function testOnlyARefusedTokenIsReported(string $authorization, array $allowedIps): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->never())->method('warning');
+        $metrics = $this->createMock(MetricsRegistryInterface::class);
+        $metrics->expects($this->never())->method('increment');
+
+        $request = $this->psr17->createServerRequest('GET', '/waffle-metrics', ['REMOTE_ADDR' => '10.0.0.2']);
+        $response = $this->observed($logger, null, $metrics, $allowedIps)->process(
+            $authorization === '' ? $request : $request->withHeader('Authorization', $authorization),
+            $this->handlerReturning(204),
+        );
+
+        static::assertSame($allowedIps === [] ? 404 : 200, $response->getStatusCode());
+    }
+
+    /** @param list<string> $allowedIps */
+    private function observed(
+        LoggerInterface $logger,
+        ?ClientIpResolverInterface $clientIp,
+        MetricsRegistryInterface $metrics,
+        array $allowedIps = [],
+    ): MetricsMiddleware {
+        return new MetricsMiddleware(
+            new PrometheusExporter([]),
+            $this->psr17,
+            $this->psr17,
+            $this->token,
+            $allowedIps,
+            $logger,
+            $clientIp,
+            $metrics,
+        );
     }
 
     /** @param list<string> $allowedIps */
