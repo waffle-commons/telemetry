@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Telemetry\Middleware;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
+use phpmock\phpunit\PHPMock;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -17,6 +18,32 @@ use WaffleTests\Commons\Telemetry\AbstractTestCase;
 #[CoversClass(ProfilerHeadersMiddleware::class)]
 final class ProfilerHeadersMiddlewareTest extends AbstractTestCase
 {
+    use PHPMock;
+
+    private const string NS = 'Waffle\\Commons\\Telemetry\\Middleware';
+
+    #[\Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // Before any unqualified call in the namespace, so the monotonic clock can be driven.
+        self::defineFunctionMock(self::NS, 'hrtime');
+    }
+
+    public function testMeasuresTheTimeWithTheMonotonicClock(): void
+    {
+        $this
+            ->getFunctionMock(self::NS, 'hrtime')
+            ->expects($this->exactly(2))
+            ->with(true)
+            ->willReturnOnConsecutiveCalls(1_000_000_000, 2_500_000_000);
+
+        $response = new ProfilerHeadersMiddleware()->process($this->request(), $this->handler(static function (): void {}));
+
+        static::assertSame('1500.0ms', $response->getHeaderLine('X-Waffle-Time'));
+        static::assertSame('app;dur=1500.0', $response->getHeaderLine('Server-Timing'));
+    }
+
     public function testAddsTimeMemoryServerTimingAndTheRequestsQueryCount(): void
     {
         $queries = new QueryCountingTracer(new NullTracer());

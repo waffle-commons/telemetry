@@ -20,7 +20,9 @@ use Waffle\Commons\Contracts\Telemetry\SpanContextInterface;
 use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 
-use function microtime;
+use function in_array;
+
+// NOTE: `hrtime` is called unqualified (not imported) so the tests can drive the monotonic clock.
 
 /**
  * Opens the per-request root span (`SpanKind::Server`) around the whole pipeline
@@ -30,6 +32,29 @@ use function microtime;
  */
 final readonly class TracingMiddleware implements MiddlewareInterface
 {
+    /**
+     * The label and span value for a method outside {@see self::KNOWN_METHODS}, as the
+     * OpenTelemetry HTTP semantic conventions name it.
+     */
+    private const string OTHER_METHOD = '_OTHER';
+
+    /**
+     * The methods recorded as themselves (RFC 9110 plus PATCH, case-sensitive). Any other
+     * token a client sends is recorded as {@see self::OTHER_METHOD}, so the method label
+     * has a fixed set of values and a client cannot mint new metric series.
+     */
+    private const array KNOWN_METHODS = [
+        'GET',
+        'HEAD',
+        'POST',
+        'PUT',
+        'DELETE',
+        'CONNECT',
+        'OPTIONS',
+        'TRACE',
+        'PATCH',
+    ];
+
     public function __construct(
         private TracerInterface $tracer = new NullTracer(),
         private MetricsRegistryInterface $metrics = new NullMetricsRegistry(),
@@ -46,12 +71,17 @@ final readonly class TracingMiddleware implements MiddlewareInterface
     )]
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $method = $request->getMethod();
+        $original = $request->getMethod();
+        $method = in_array($original, self::KNOWN_METHODS, strict: true) ? $original : self::OTHER_METHOD;
         $span = $this->tracer->startSpan('http.request', SpanKind::Server, $this->extractParent($request));
         $span->setAttribute('http.request.method', $method);
+        if ($method !== $original) {
+            $span->setAttribute('http.request.method_original', $original);
+        }
         $span->setAttribute('url.path', $request->getUri()->getPath());
 
-        $start = microtime(true);
+        // The monotonic clock: a wall-clock step (NTP, VM resume) cannot skew the interval.
+        $start = hrtime(true);
         $status = 500;
         try {
             $response = $handler->handle($request);
@@ -67,7 +97,7 @@ final readonly class TracingMiddleware implements MiddlewareInterface
             throw $error;
         } finally {
             $span->end();
-            $this->record($method, $status, microtime(true) - $start);
+            $this->record($method, $status, (hrtime(true) - $start) / 1_000_000_000);
         }
     }
 

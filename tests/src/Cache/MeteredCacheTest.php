@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Telemetry\Cache;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Telemetry\Cache\MeteredCache;
 use Waffle\Commons\Telemetry\Metric\ApcuMetricStore;
 use Waffle\Commons\Telemetry\Metric\MetricsRegistry;
@@ -62,5 +63,28 @@ final class MeteredCacheTest extends AbstractTestCase
         static::assertTrue($cache->delete('k'));
         static::assertTrue($cache->clear());
         static::assertFalse($cache->has('b'));
+    }
+
+    public function testResetEmptiesAnInnerCacheMadeForOneRequest(): void
+    {
+        $cache = new MeteredCache(new ArrayCache());
+        $cache->set('k', 'v');
+
+        // The container resets the services it holds, and it holds the decorator, not the cache behind it.
+        $cache->reset();
+
+        static::assertFalse($cache->has('k'));
+    }
+
+    public function testResetLeavesACacheThatOutlivesTheRequestAlone(): void
+    {
+        $inner = $this->createMock(CacheInterface::class);
+        $inner->expects($this->never())->method('clear');
+        $inner->expects($this->once())->method('has')->willReturn(true);
+        $cache = new MeteredCache($inner);
+
+        $cache->reset();
+
+        static::assertTrue($cache->has('k'));
     }
 }

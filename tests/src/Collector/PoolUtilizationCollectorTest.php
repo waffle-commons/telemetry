@@ -36,7 +36,7 @@ final class PoolUtilizationCollectorTest extends AbstractTestCase
             }
 
             #[\Override]
-            public function idle(): int
+            public function idleConnections(): int
             {
                 return 7;
             }

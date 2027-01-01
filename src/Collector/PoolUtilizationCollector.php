@@ -10,9 +10,9 @@ use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\PoolStatsInterface;
 
 /**
- * Samples database connection-pool utilisation from a bound {@see PoolStatsInterface}
- * (the AXE 4 `DBAL-01` pooler). Until a pool is wired in the collector reports
- * zeros, so the metric exists from day one and gains real values when pooling lands.
+ * Samples database connection-pool utilisation from a bound {@see PoolStatsInterface}. No pool shipped in
+ * 0.1.0-beta8 implements it yet (D-162), so without one the collector reports zeros: the gauges exist from
+ * day one and gain real values once a pool is passed in.
  */
 final readonly class PoolUtilizationCollector implements MetricsCollectorInterface
 {
@@ -33,7 +33,7 @@ final readonly class PoolUtilizationCollector implements MetricsCollectorInterfa
         yield new MetricSample(
             'waffle_db_pool_idle',
             MetricType::Gauge,
-            (float) ($this->pool?->idle() ?? 0),
+            (float) ($this->pool?->idleConnections() ?? 0),
             [],
             'Idle connections available to lease.',
         );

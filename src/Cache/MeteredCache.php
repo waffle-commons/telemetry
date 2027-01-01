@@ -7,6 +7,7 @@ namespace Waffle\Commons\Telemetry\Cache;
 use DateInterval;
 use Psr\SimpleCache\InvalidArgumentException;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
+use Waffle\Commons\Contracts\Service\ResettableInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 
@@ -16,8 +17,11 @@ use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
  * with `has()` so the stored value is never captured into a `mixed` local; every
  * other operation delegates untouched. Stateless — counters live in the
  * registry's shared store, never on the worker heap.
+ *
+ * A container resets the services it holds, and it holds this decorator, not the
+ * cache behind it: {@see self::reset()} passes the end of the request on.
  */
-final readonly class MeteredCache implements CacheInterface
+final readonly class MeteredCache implements CacheInterface, ResettableInterface
 {
     public function __construct(
         private CacheInterface $inner,
@@ -83,5 +87,14 @@ final readonly class MeteredCache implements CacheInterface
     public function has(string $key): bool
     {
         return $this->inner->has($key);
+    }
+
+    /** Resets an inner cache made for one request (the `array` adapter); a file or Redis cache has nothing to reset. */
+    #[\Override]
+    public function reset(): void
+    {
+        if ($this->inner instanceof ResettableInterface) {
+            $this->inner->reset();
+        }
     }
 }
